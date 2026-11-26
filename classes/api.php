@@ -34,6 +34,12 @@ class api {
     /** @var string The API's address unless the settings name another one. */
     public const DEFAULT_URL = 'https://converter.studio/api';
 
+    /**
+     * @var string The addresses the settings may name (the key goes with every request): converter.studio's
+     * own, or a test server on this computer (localhost or 127.0.0.1, any port). Also the settings page's check.
+     */
+    public const URL_PATTERN = '/^(https:\/\/converter\.studio|https?:\/\/(localhost|127\.0\.0\.1)(:[0-9]{1,5})?)(\/[^\s?#]*)?$/';
+
     /** @var string How this converter names itself to the API (with its release). */
     public const CLIENT = 'moodle';
 
@@ -87,11 +93,14 @@ class api {
     /**
      * The API's address in the settings, without a trailing slash.
      *
+     * An address the settings page would refuse (set in config.php, for example) is not used: the
+     * official one is.
+     *
      * @return string
      */
     public static function configured_url(): string {
-        $url = trim((string) get_config('fileconverter_converterstudio', 'apiurl'));
-        return rtrim($url !== '' ? $url : self::DEFAULT_URL, '/');
+        $url = rtrim(trim((string) get_config('fileconverter_converterstudio', 'apiurl')), '/');
+        return $url !== '' && preg_match(self::URL_PATTERN, $url) ? $url : self::DEFAULT_URL;
     }
 
     /**

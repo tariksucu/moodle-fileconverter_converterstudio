@@ -29,6 +29,7 @@ use core_files\conversion;
  * @package    fileconverter_converterstudio
  * @copyright  2026 Converter Studio {@link https://converter.studio}
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \fileconverter_converterstudio\converter
  */
 #[\PHPUnit\Framework\Attributes\CoversClass(converter::class)]
 final class live_test extends \advanced_testcase {
@@ -99,6 +100,10 @@ final class live_test extends \advanced_testcase {
      * Documents, slides, iPhone photos and online text become PDF.
      *
      * @param string $filename The file's name.
+     * @testWith ["Essay by a student.docx"]
+     *           ["Slides.pptx"]
+     *           ["IMG_0042.HEIC"]
+     *           ["onlinetext-submission.html"]
      */
     #[\PHPUnit\Framework\Attributes\TestWith(['Essay by a student.docx'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['Slides.pptx'])]

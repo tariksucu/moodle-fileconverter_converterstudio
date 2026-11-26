@@ -20,7 +20,7 @@ JPEG photos are left to Annotate PDF, which turns them into PDF pages by itself 
 
 ## Requirements
 
-- Moodle 5.2 or 5.3, with PHP's curl extension (Moodle requires it anyway).
+- Moodle 4.5 LTS, 5.0, 5.1, 5.2 or 5.3, with PHP's curl extension (Moodle requires it anyway).
 - A Converter Studio account and API key. Free accounts get credits every day; most documents and images cost 1
   credit each.
 - For Annotate PDF: Ghostscript, as with any document converter (its path is set in **Site administration >
@@ -51,7 +51,11 @@ $CFG->forced_plugin_settings['fileconverter_converterstudio'] = ['apikey' => 'cv
 | --------------------- | ------------------------------ | --------------------------------------------------------------------- |
 | API key               | none                           | The key of the Converter Studio account whose credits are used.       |
 | Credit limit per file | 20                             | A file that would cost more is not converted, and nothing is charged. |
-| API address           | `https://converter.studio/api` | Change it only to use a test server.                                  |
+| API address           | `https://converter.studio/api` | Leave it as it is (see below).                                        |
+
+The API key is sent with every request to the API address, so the setting accepts only Converter Studio's own
+address or a test server on the same computer (`http://localhost` or `http://127.0.0.1`, any port), for
+development. Any other value, even one forced in `config.php`, is ignored and the official address is used.
 
 ## How it works
 
@@ -62,7 +66,13 @@ $CFG->forced_plugin_settings['fileconverter_converterstudio'] = ['apikey' => 'cv
 3. If converting fails (a damaged file, not enough credits, a price above the limit, a key that does not work),
    the conversion is marked as failed with Converter Studio's explanation, and Moodle tries the next enabled
    converter. A key that Converter Studio refuses takes this converter out of use until the key is changed.
-4. Passing problems (no connection, a busy server) are tried again a few times before the conversion fails.
+4. Passing problems (no connection, a busy server) are tried again at the next few checks before the conversion
+   fails. A conversion already under way is waited for while Converter Studio cannot be reached, for up to 15
+   minutes; then it fails too. Either way the submission is not left waiting: Moodle moves on to the next
+   converter, or Annotate PDF shows the files that could be converted, and the submission can be graded.
+5. The test page lists recent conversions with the reason of each failure, and shows the latest failure even when
+   the next converter has since converted that file. Each failure and retry is also written to the log of the
+   background task that met it (**Site administration > Server > Tasks > Task logs**).
 
 ## Limits
 

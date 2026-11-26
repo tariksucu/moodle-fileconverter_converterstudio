@@ -183,6 +183,16 @@ $records = $DB->get_records(
     20
 );
 echo $OUTPUT->heading(get_string('recent', 'fileconverter_converterstudio'), 3, 'mt-4');
+// Kept apart from the list: a failed conversion that Moodle handed to the next converter leaves it.
+$failure = converter::last_failure();
+if ($failure) {
+    echo html_writer::tag('p', s(get_string('lastfailure', 'fileconverter_converterstudio', (object) [
+        'time' => userdate((int) $failure->time, get_string('strftimedatetimeshort', 'langconfig')),
+        'from' => (string) ($failure->from ?? ''),
+        'to' => (string) ($failure->to ?? ''),
+        'message' => (string) $failure->message,
+    ])), ['class' => 'converterstudio-lastfailure']);
+}
 if (!$records) {
     echo html_writer::tag('p', get_string('recentnone', 'fileconverter_converterstudio'));
 } else {

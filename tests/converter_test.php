@@ -21,21 +21,28 @@ use core_files\conversion;
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
+require_once($CFG->libdir . '/adminlib.php');
 require_once(__DIR__ . '/fixtures/fake_curl.php');
+require_once(__DIR__ . '/fixtures/next_converter.php');
 
 /**
  * Tests of the converter through Moodle's file conversion API, with the network replaced.
  *
+ * The annotations are for Moodle 4.5's PHPUnit 9, the attributes for the PHPUnit 11 of Moodle 5.
+ *
  * @package    fileconverter_converterstudio
  * @copyright  2026 Converter Studio {@link https://converter.studio}
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \fileconverter_converterstudio\converter
+ * @covers     \fileconverter_converterstudio\api
+ * @covers     \fileconverter_converterstudio\response
  */
 #[\PHPUnit\Framework\Attributes\CoversClass(converter::class)]
 #[\PHPUnit\Framework\Attributes\CoversClass(api::class)]
 #[\PHPUnit\Framework\Attributes\CoversClass(response::class)]
 final class converter_test extends \advanced_testcase {
     /** @var string The test API's address. */
-    private const API = 'https://converter.example/api';
+    private const API = 'https://converter.studio/api';
 
     /** @var string An upload's id, which is also its conversion's. */
     private const ID = 'upload_1234567890';
@@ -50,7 +57,22 @@ final class converter_test extends \advanced_testcase {
         set_config('apikey', 'cvs_live_testkey', 'fileconverter_converterstudio');
         set_config('apiurl', self::API, 'fileconverter_converterstudio');
         fake_curl::reset();
+        next_converter::$started = 0;
         api::set_curl_factory(fn() => new fake_curl());
+    }
+
+    /**
+     * Moodle's conversion API with another converter enabled after this one.
+     *
+     * @return \core_files\converter
+     */
+    private function core_with_next_converter(): \core_files\converter {
+        $core = $this->getMockBuilder(\core_files\converter::class)->onlyMethods(['get_enabled_plugins'])->getMock();
+        $core->method('get_enabled_plugins')->willReturn([
+            'converterstudio' => '\\' . converter::class,
+            'next' => '\\' . next_converter::class,
+        ]);
+        return $core;
     }
 
     /**
@@ -310,18 +332,219 @@ final class converter_test extends \advanced_testcase {
         $conversion = $core->start_conversion($file, 'pdf');
         $this->assertSame(conversion::STATUS_IN_PROGRESS, $conversion->get('status'));
         $this->assertSame(1, $conversion->get('data')->tries);
+        // Meanwhile its status message says why (the test page lists it).
+        $this->assertSame(
+            get_string('retrying', 'fileconverter_converterstudio', 'The server is busy.'),
+            $conversion->get('statusmessage')
+        );
 
         // A connection that fails, then everything works.
         fake_curl::answer(0, '', CURLE_COULDNT_CONNECT);
         $conversion = $core->start_conversion($file, 'pdf');
         $this->assertSame(conversion::STATUS_IN_PROGRESS, $conversion->get('status'));
         $this->assertSame(2, $conversion->get('data')->tries);
+        $this->assertStringContainsString('could not be reached', $conversion->get('statusmessage'));
 
         $this->answer_upload();
         fake_curl::answer(201, $this->view('done'));
         fake_curl::answer(200, '%PDF-1.7 retried');
         $conversion = $core->start_conversion($file, 'pdf');
         $this->assertSame(conversion::STATUS_COMPLETE, $conversion->get('status'));
+        $this->assertNull($conversion->get('statusmessage'));
+        $this->assertNull(converter::last_failure());
+    }
+
+    /**
+     * Out of credits: the conversion fails at once, Moodle's next converter takes the file, and the
+     * reason stays where the administrator sees it.
+     */
+    public function test_out_of_credits_falls_back_to_the_next_converter(): void {
+        $file = $this->create_file();
+        $this->answer_upload();
+        fake_curl::answer(402, ['error' => [
+            'code' => 'notEnoughCredits',
+            'message' => 'This needs 1 credit, and you have 0.',
+            'params' => ['needed' => 1, 'balance' => 0],
+        ]]);
+
+        $conversion = $this->core_with_next_converter()->start_conversion($file, 'pdf');
+
+        $this->assertSame(conversion::STATUS_COMPLETE, $conversion->get('status'));
+        $this->assertSame('\\' . next_converter::class, $conversion->get('converter'));
+        $this->assertSame('%PDF-1.7 from the next converter', $conversion->get_destfile()->get_content());
+        $this->assertSame(1, next_converter::$started);
+        $failure = converter::last_failure();
+        $this->assertNotNull($failure);
+        $this->assertSame('docx', $failure->from);
+        $this->assertSame('pdf', $failure->to);
+        $this->assertSame(
+            get_string('errorcredits', 'fileconverter_converterstudio', (object) ['needed' => 1, 'balance' => 0]),
+            $failure->message
+        );
+        $this->assertEqualsWithDelta(time(), $failure->time, 5);
+    }
+
+    /**
+     * A revoked key: the next converter takes the file, the reason is kept, and this converter steps
+     * aside for the following files.
+     */
+    public function test_revoked_key_falls_back_to_the_next_converter(): void {
+        $file = $this->create_file();
+        $message = 'This API key does not work. Create one on your account page at converter.studio.';
+        fake_curl::answer(401, ['error' => ['code' => 'invalidApiKey', 'message' => $message]]);
+
+        $core = $this->core_with_next_converter();
+        $conversion = $core->start_conversion($file, 'pdf');
+
+        $this->assertSame(conversion::STATUS_COMPLETE, $conversion->get('status'));
+        $this->assertSame('\\' . next_converter::class, $conversion->get('converter'));
+        $this->assertSame($message, converter::last_failure()->message);
+
+        $other = $core->start_conversion($this->create_file('PK', 'other.docx'), 'pdf');
+        $this->assertSame(conversion::STATUS_COMPLETE, $other->get('status'));
+        $this->assertSame(2, next_converter::$started);
+        // No request for the second file: the converter is out of use until the key changes.
+        $this->assertCount(1, fake_curl::$requests);
+    }
+
+    /**
+     * converter.studio down before a conversion started: tried again at a few polls, then the next
+     * converter takes the file, with the reason kept.
+     */
+    public function test_service_down_falls_back_to_the_next_converter(): void {
+        $file = $this->create_file();
+        for ($i = 0; $i <= converter::MAX_TRIES; $i++) {
+            fake_curl::answer(0, '', CURLE_COULDNT_CONNECT);
+        }
+        $core = $this->core_with_next_converter();
+        $conversion = $core->start_conversion($file, 'pdf');
+        for ($i = 0; $i < converter::MAX_TRIES; $i++) {
+            $this->assertSame(conversion::STATUS_IN_PROGRESS, $conversion->get('status'));
+            $this->assertSame(0, next_converter::$started);
+            $core->poll_conversion($conversion);
+        }
+
+        $this->assertSame(conversion::STATUS_COMPLETE, $conversion->get('status'));
+        $this->assertSame('\\' . next_converter::class, $conversion->get('converter'));
+        $this->assertSame(
+            get_string('errornetwork', 'fileconverter_converterstudio', 'Connection refused'),
+            converter::last_failure()->message
+        );
+        $this->assertSame([], fake_curl::$answers);
+    }
+
+    /**
+     * converter.studio out of reach while a conversion runs: it is waited for a while (the result is
+     * kept and may be paid for), then the conversion fails and the next converter takes the file.
+     */
+    public function test_conversion_under_way_gives_up_when_unreachable(): void {
+        $file = $this->create_file();
+        $this->answer_upload();
+        fake_curl::answer(201, $this->view('processing'));
+        fake_curl::answer(200, $this->view('processing'));
+        $core = $this->core_with_next_converter();
+        $conversion = $core->start_conversion($file, 'pdf');
+        $this->assertSame('wait', $conversion->get('data')->stage);
+
+        // The first failed check starts the clock; the conversion waits.
+        fake_curl::answer(503, '<html>Service unavailable</html>');
+        $core->poll_conversion($conversion);
+        $this->assertSame(conversion::STATUS_IN_PROGRESS, $conversion->get('status'));
+        $since = $conversion->get('data')->unreachable;
+        $this->assertEqualsWithDelta(time(), $since, 5);
+        $this->assertStringContainsString('HTTP status 503', $conversion->get('statusmessage'));
+
+        // An answer again: the clock stops.
+        fake_curl::answer(200, $this->view('processing'));
+        $core->poll_conversion($conversion);
+        $this->assertFalse(isset($conversion->get('data')->unreachable));
+        $this->assertNull($conversion->get('statusmessage'));
+
+        // Out of reach again, for longer than allowed.
+        fake_curl::answer(0, '', CURLE_COULDNT_CONNECT);
+        $core->poll_conversion($conversion);
+        $this->assertSame(conversion::STATUS_IN_PROGRESS, $conversion->get('status'));
+        $state = $conversion->get('data');
+        $state->unreachable = time() - converter::UNREACHABLE_SECONDS;
+        $conversion->set('data', $state)->update();
+        fake_curl::answer(0, '', CURLE_COULDNT_CONNECT);
+        $core->poll_conversion($conversion);
+
+        $this->assertSame(conversion::STATUS_COMPLETE, $conversion->get('status'));
+        $this->assertSame('\\' . next_converter::class, $conversion->get('converter'));
+        $this->assertSame(
+            get_string('errornetwork', 'fileconverter_converterstudio', 'Connection refused'),
+            converter::last_failure()->message
+        );
+        $this->assertSame([], fake_curl::$answers);
+    }
+
+    /**
+     * Without another converter, a failed conversion stays failed with its reason, and the list on
+     * the test page shows it.
+     */
+    public function test_failure_without_another_converter(): void {
+        $file = $this->create_file();
+        $this->answer_upload();
+        fake_curl::answer(402, ['error' => ['code' => 'notEnoughCredits', 'params' => ['needed' => 1, 'balance' => 0]]]);
+
+        $conversion = (new \core_files\converter())->start_conversion($file, 'pdf');
+
+        $this->assertSame(conversion::STATUS_FAILED, $conversion->get('status'));
+        $this->assertSame('\\' . converter::class, $conversion->get('converter'));
+        $this->assertSame(converter::last_failure()->message, $conversion->get('statusmessage'));
+    }
+
+    /**
+     * The API address can only be converter.studio's own or a test server on this computer: the key
+     * goes with every request.
+     */
+    public function test_api_address(): void {
+        $setting = new \admin_setting_configtext(
+            'fileconverter_converterstudio/apiurl',
+            'API address',
+            '',
+            api::DEFAULT_URL,
+            api::URL_PATTERN
+        );
+        $allowed = [
+            'https://converter.studio/api',
+            'https://converter.studio/api/',
+            'http://localhost:4391/api',
+            'http://127.0.0.1:8080/api',
+            'https://localhost/api',
+        ];
+        foreach ($allowed as $url) {
+            $this->assertTrue($setting->validate($url), $url);
+            set_config('apiurl', $url, 'fileconverter_converterstudio');
+            $this->assertSame(rtrim($url, '/'), api::configured_url(), $url);
+        }
+        $refused = [
+            'https://evil.example/api',
+            'http://converter.studio/api',
+            'https://converter.studio:8443/api',
+            'https://converter.studio.evil.example/api',
+            'https://converter.studio@evil.example/api',
+            'https://user:pass@converter.studio/api',
+            'https://converter.studio/api?x=1',
+            'http://localhost.evil.example/api',
+            'http://192.168.1.10/api',
+            'ftp://localhost/api',
+        ];
+        foreach ($refused as $url) {
+            $this->assertIsString($setting->validate($url), $url);
+            // Set some other way (config.php, an older release): not used, the official address is.
+            set_config('apiurl', $url, 'fileconverter_converterstudio');
+            $this->assertSame(api::DEFAULT_URL, api::configured_url(), $url);
+        }
+        set_config('apiurl', '', 'fileconverter_converterstudio');
+        $this->assertSame(api::DEFAULT_URL, api::configured_url());
+
+        // A refused address sends nothing there.
+        set_config('apiurl', 'https://evil.example/api', 'fileconverter_converterstudio');
+        fake_curl::answer(200, ['plan' => 'free', 'credits' => 5]);
+        api::from_config()->account();
+        $this->assertSame('https://converter.studio/api/v1/account', fake_curl::$requests[0]['url']);
     }
 
     /**
@@ -421,9 +644,9 @@ final class converter_test extends \advanced_testcase {
 
         $api = new api('cvs_live_testkey', self::API);
         $this->assertTrue($api->same_origin(self::API . '/jobs/x/download?token=t'));
-        $this->assertFalse($api->same_origin('http://converter.example/api/jobs/x'));
-        $this->assertFalse($api->same_origin('https://converter.example:8443/api/jobs/x'));
-        $this->assertFalse($api->same_origin('https://converter.example.evil.example/api'));
+        $this->assertFalse($api->same_origin('http://converter.studio/api/jobs/x'));
+        $this->assertFalse($api->same_origin('https://converter.studio:8443/api/jobs/x'));
+        $this->assertFalse($api->same_origin('https://converter.studio.evil.example/api'));
     }
 
     /**

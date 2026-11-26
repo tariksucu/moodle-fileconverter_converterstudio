@@ -59,12 +59,13 @@ if ($hassiteconfig) {
         converter::max_credit_choices()
     ));
 
+    // The API key goes to this address: converter.studio's own, or a test server on this computer.
     $setting = new admin_setting_configtext(
         'fileconverter_converterstudio/apiurl',
         new lang_string('apiurl', 'fileconverter_converterstudio'),
         new lang_string('apiurl_desc', 'fileconverter_converterstudio'),
         api::DEFAULT_URL,
-        PARAM_URL
+        api::URL_PATTERN
     );
     $setting->set_updatedcallback([converter::class, 'key_updated']);
     $settings->add($setting);

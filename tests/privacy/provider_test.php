@@ -27,6 +27,7 @@ use core_privacy\tests\provider_testcase;
  * @package    fileconverter_converterstudio
  * @copyright  2026 Converter Studio {@link https://converter.studio}
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \fileconverter_converterstudio\privacy\provider
  */
 #[\PHPUnit\Framework\Attributes\CoversClass(provider::class)]
 final class provider_test extends provider_testcase {

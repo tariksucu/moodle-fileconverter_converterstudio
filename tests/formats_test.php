@@ -22,6 +22,7 @@ namespace fileconverter_converterstudio;
  * @package    fileconverter_converterstudio
  * @copyright  2026 Converter Studio {@link https://converter.studio}
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \fileconverter_converterstudio\formats
  */
 #[\PHPUnit\Framework\Attributes\CoversClass(formats::class)]
 final class formats_test extends \basic_testcase {
@@ -74,6 +75,7 @@ final class formats_test extends \basic_testcase {
      * @param string $from The source extension.
      * @param string $to The target extension.
      * @param bool $expected Whether it is offered.
+     * @dataProvider conversions_provider
      */
     #[\PHPUnit\Framework\Attributes\DataProvider('conversions_provider')]
     public function test_supports(string $from, string $to, bool $expected): void {

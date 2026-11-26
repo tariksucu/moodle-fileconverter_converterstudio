@@ -55,6 +55,13 @@ jobs:
           - php: '8.3'
             moodle-branch: 'MOODLE_502_STABLE'
             database: 'mariadb'
+          - php: '8.2'
+            moodle-branch: 'MOODLE_501_STABLE'
+            database: 'mariadb'
+          # The LTS, on its lowest PHP.
+          - php: '8.1'
+            moodle-branch: 'MOODLE_405_STABLE'
+            database: 'pgsql'
 
     steps:
       - name: Check out repository code

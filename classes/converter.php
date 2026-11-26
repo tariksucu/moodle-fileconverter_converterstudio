@@ -43,6 +43,9 @@ class converter implements \core_files\converter_interface {
     /** @var int Times a step that failed for a passing reason is tried again. */
     public const MAX_TRIES = 5;
 
+    /** @var int Seconds a conversion under way may go without a usable answer from converter.studio. */
+    public const UNREACHABLE_SECONDS = 15 * 60;
+
     /**
      * Whether the converter has what it needs: an API key that has not been refused, and PHP's curl.
      *
@@ -158,8 +161,9 @@ class converter implements \core_files\converter_interface {
         } else {
             $result = $api->conversion((string) $state->id, $wait);
             if (!$result->ok()) {
-                // A conversion under way is checked again at the next poll; only a clear answer ends it.
-                return $result->transient ? $this : $this->refuse($conversion, $result);
+                // A conversion under way is checked again at the next poll, unless converter.studio has
+                // been out of reach for a while.
+                return $result->transient ? $this->unreachable($conversion, $state, $result) : $this->refuse($conversion, $result);
             }
             $view = $result->body;
         }
@@ -179,7 +183,7 @@ class converter implements \core_files\converter_interface {
         $status = (string) ($view['status'] ?? '');
         switch ($status) {
             case 'done':
-                return $this->store_result($conversion, $view, $api);
+                return $this->store_result($conversion, $state, $view, $api);
             case 'quoted':
                 // It would cost more than the settings allow; nothing has been charged.
                 return $this->fail($conversion, get_string('errorquoted', 'fileconverter_converterstudio', (object) [
@@ -194,7 +198,11 @@ class converter implements \core_files\converter_interface {
                 return $this->fail($conversion, $message !== '' ? $message
                     : get_string('errorstatus' . $status, 'fileconverter_converterstudio'));
             default:
-                // Being measured, waiting for a converter or converting.
+                // Being measured, waiting for a converter or converting: converter.studio answers again.
+                if (isset($state->unreachable)) {
+                    unset($state->unreachable);
+                    $this->save($conversion, $state);
+                }
                 $conversion->set('status', conversion::STATUS_IN_PROGRESS);
                 return $this;
         }
@@ -204,11 +212,12 @@ class converter implements \core_files\converter_interface {
      * Downloads a finished conversion's result and stores it as the conversion's file.
      *
      * @param conversion $conversion The conversion.
+     * @param stdClass $state Where it stands.
      * @param array $view The API's conversion, done.
      * @param api $api The API.
      * @return $this
      */
-    protected function store_result(conversion $conversion, array $view, api $api) {
+    protected function store_result(conversion $conversion, stdClass $state, array $view, api $api) {
         $url = is_string($view['downloadUrl'] ?? null) ? $view['downloadUrl'] : '';
         if ($url === '') {
             return $this->fail($conversion, get_string('errornoresult', 'fileconverter_converterstudio'));
@@ -217,7 +226,7 @@ class converter implements \core_files\converter_interface {
         $result = $api->download($url, $path);
         if (!$result->ok()) {
             // A download that broke off is tried again at the next poll, while the result is kept.
-            return $result->transient ? $this : $this->refuse($conversion, $result);
+            return $result->transient ? $this->unreachable($conversion, $state, $result) : $this->refuse($conversion, $result);
         }
         if (!is_file($path) || filesize($path) === 0) {
             @unlink($path);
@@ -271,10 +280,46 @@ class converter implements \core_files\converter_interface {
     protected function retry_or_fail(conversion $conversion, stdClass $state, response $result) {
         if ($result->transient && (int) $state->tries < self::MAX_TRIES) {
             $state->tries = (int) $state->tries + 1;
-            $this->save($conversion, $state);
+            $this->save($conversion, $state, self::retrying($result));
             return $this;
         }
         return $this->refuse($conversion, $result);
+    }
+
+    /**
+     * Keeps a conversion under way while converter.studio cannot be reached, for a while.
+     *
+     * The conversion may already be paid for, and its result is kept six hours, so a short outage is
+     * waited out. Once converter.studio has given no usable answer for UNREACHABLE_SECONDS, the
+     * conversion fails: Moodle then tries the next converter and the submission is not left waiting.
+     *
+     * @param conversion $conversion The conversion.
+     * @param stdClass $state Where it stands.
+     * @param response $result The failed request.
+     * @return $this
+     */
+    protected function unreachable(conversion $conversion, stdClass $state, response $result) {
+        if (empty($state->unreachable)) {
+            $state->unreachable = time();
+            $this->save($conversion, $state, self::retrying($result));
+            return $this;
+        }
+        if (time() - (int) $state->unreachable < self::UNREACHABLE_SECONDS) {
+            return $this;
+        }
+        return $this->refuse($conversion, $result);
+    }
+
+    /**
+     * Why a conversion is tried again, for its status message (and a background task's log).
+     *
+     * @param response $result The failed request.
+     * @return string
+     */
+    protected static function retrying(response $result): string {
+        $message = get_string('retrying', 'fileconverter_converterstudio', $result->message);
+        self::trace($message);
+        return $message;
     }
 
     /**
@@ -321,12 +366,57 @@ class converter implements \core_files\converter_interface {
      * @return $this
      */
     protected function fail(conversion $conversion, string $message) {
+        $message = \core_text::substr($message, 0, 1000);
         $conversion->set('status', conversion::STATUS_FAILED);
-        $conversion->set('statusmessage', \core_text::substr($message, 0, 1000));
+        $conversion->set('statusmessage', $message);
         if ($conversion->get('id')) {
             $conversion->update();
         }
+        self::record_failure($conversion, $message);
         return $this;
+    }
+
+    /**
+     * Keeps a failure where administrators see it.
+     *
+     * Once Moodle hands a failed conversion to the next converter, its record no longer shows this
+     * converter's reason; so the latest failure is kept for the test page, and each one is written to
+     * the log of the background task that met it (Site administration > Server > Tasks > Task logs).
+     *
+     * @param conversion $conversion The conversion.
+     * @param string $message Why it failed.
+     */
+    protected static function record_failure(conversion $conversion, string $message): void {
+        $file = $conversion->get_sourcefile();
+        $failure = (object) [
+            'time' => time(),
+            'from' => $file ? self::extension_of($file) : '',
+            'to' => (string) $conversion->get('targetformat'),
+            'message' => $message,
+        ];
+        set_config('lastfailure', json_encode($failure), 'fileconverter_converterstudio');
+        self::trace(get_string('tracefailed', 'fileconverter_converterstudio', $failure));
+    }
+
+    /**
+     * The latest failure, as record_failure() kept it.
+     *
+     * @return stdClass|null With time, from, to and message; null when none was kept.
+     */
+    public static function last_failure(): ?stdClass {
+        $failure = json_decode((string) get_config('fileconverter_converterstudio', 'lastfailure'));
+        return $failure instanceof stdClass && isset($failure->time, $failure->message) ? $failure : null;
+    }
+
+    /**
+     * Writes a line to the log of the background task that runs the converter; nothing on pages.
+     *
+     * @param string $line The line.
+     */
+    protected static function trace(string $line): void {
+        if (CLI_SCRIPT && !(defined('PHPUNIT_TEST') && PHPUNIT_TEST)) {
+            mtrace(get_string('pluginname', 'fileconverter_converterstudio') . ': ' . $line);
+        }
     }
 
     /**
@@ -334,10 +424,12 @@ class converter implements \core_files\converter_interface {
      *
      * @param conversion $conversion The conversion.
      * @param stdClass $state Where it stands.
+     * @param string|null $note Why it is being tried again, if it is: its status message meanwhile.
      */
-    protected function save(conversion $conversion, stdClass $state): void {
+    protected function save(conversion $conversion, stdClass $state, ?string $note = null): void {
         $conversion->set('status', conversion::STATUS_IN_PROGRESS);
         $conversion->set('data', $state);
+        $conversion->set('statusmessage', $note === null ? null : \core_text::substr($note, 0, 1000));
         if ($conversion->get('id')) {
             $conversion->update();
         }
