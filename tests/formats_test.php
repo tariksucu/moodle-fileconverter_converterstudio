@@ -16,6 +16,7 @@
 
 namespace fileconverter_converterstudio;
 
+#[\PHPUnit\Framework\Attributes\CoversClass(formats::class)]
 /**
  * Tests of the list of conversions offered.
  *
@@ -24,7 +25,6 @@ namespace fileconverter_converterstudio;
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \fileconverter_converterstudio\formats
  */
-#[\PHPUnit\Framework\Attributes\CoversClass(formats::class)]
 final class formats_test extends \basic_testcase {
     /**
      * Conversions and whether they are offered.

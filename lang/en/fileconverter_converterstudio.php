@@ -57,13 +57,13 @@ $string['privacy:metadata:converterstudio:filecontent'] = 'The content of the fi
 $string['privacy:metadata:converterstudio:fileextension'] = 'The file\'s extension, which tells its type.';
 $string['privacy:metadata:converterstudio:filesize'] = 'The file\'s size.';
 $string['recent'] = 'Recent conversions';
-$string['retrying'] = 'Trying again later: {$a}';
 $string['recentfrom'] = 'From';
 $string['recentmessage'] = 'Message';
 $string['recentnone'] = 'This converter has not converted any file yet.';
 $string['recentstatus'] = 'Status';
 $string['recenttime'] = 'Last change';
 $string['recentto'] = 'To';
+$string['retrying'] = 'Trying again later: {$a}';
 $string['settingsintro'] = 'Converts documents, spreadsheets, presentations, e-books and images to PDF through <a href="https://converter.studio/developers" target="_blank">Converter Studio</a>, for example for "Annotate PDF" in assignments: nothing has to be installed on the server. The files are sent to converter.studio, which deletes them after converting them; see its <a href="https://converter.studio/privacy" target="_blank">privacy policy</a>. Enable this converter under Manage document converters once the API key is set.';
 $string['statuscomplete'] = 'Converted';
 $string['statusfailed'] = 'Failed';

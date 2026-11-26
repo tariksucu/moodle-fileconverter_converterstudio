@@ -18,6 +18,7 @@ namespace fileconverter_converterstudio;
 
 use core_files\conversion;
 
+#[\PHPUnit\Framework\Attributes\CoversClass(converter::class)]
 /**
  * Real conversions through Moodle's file conversion API and a Converter Studio server.
  *
@@ -31,7 +32,6 @@ use core_files\conversion;
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \fileconverter_converterstudio\converter
  */
-#[\PHPUnit\Framework\Attributes\CoversClass(converter::class)]
 final class live_test extends \advanced_testcase {
     /** @var string The folder of sample files. */
     private string $fixtures = '';

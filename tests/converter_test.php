@@ -25,10 +25,15 @@ require_once($CFG->libdir . '/adminlib.php');
 require_once(__DIR__ . '/fixtures/fake_curl.php');
 require_once(__DIR__ . '/fixtures/next_converter.php');
 
+#[\PHPUnit\Framework\Attributes\CoversClass(converter::class)]
+#[\PHPUnit\Framework\Attributes\CoversClass(api::class)]
+#[\PHPUnit\Framework\Attributes\CoversClass(response::class)]
 /**
  * Tests of the converter through Moodle's file conversion API, with the network replaced.
  *
  * The annotations are for Moodle 4.5's PHPUnit 9, the attributes for the PHPUnit 11 of Moodle 5.
+ * The attributes come first: Moodle 4.5's code checker looks for the covered classes only in the
+ * comment right above the class.
  *
  * @package    fileconverter_converterstudio
  * @copyright  2026 Converter Studio {@link https://converter.studio}
@@ -37,9 +42,6 @@ require_once(__DIR__ . '/fixtures/next_converter.php');
  * @covers     \fileconverter_converterstudio\api
  * @covers     \fileconverter_converterstudio\response
  */
-#[\PHPUnit\Framework\Attributes\CoversClass(converter::class)]
-#[\PHPUnit\Framework\Attributes\CoversClass(api::class)]
-#[\PHPUnit\Framework\Attributes\CoversClass(response::class)]
 final class converter_test extends \advanced_testcase {
     /** @var string The test API's address. */
     private const API = 'https://converter.studio/api';

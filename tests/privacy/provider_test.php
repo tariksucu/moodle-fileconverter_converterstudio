@@ -21,6 +21,7 @@ use core_privacy\local\metadata\types\external_location;
 use core_privacy\local\request\userlist;
 use core_privacy\tests\provider_testcase;
 
+#[\PHPUnit\Framework\Attributes\CoversClass(provider::class)]
 /**
  * Tests of the privacy provider.
  *
@@ -29,7 +30,6 @@ use core_privacy\tests\provider_testcase;
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \fileconverter_converterstudio\privacy\provider
  */
-#[\PHPUnit\Framework\Attributes\CoversClass(provider::class)]
 final class provider_test extends provider_testcase {
     /**
      * The file sent to converter.studio is declared as an external location, with what is sent.
